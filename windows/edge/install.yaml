@@ -1,0 +1,74 @@
+---
+- name: Update an existing older browser
+  block:
+    - name: Make a temporary staging directory in AAP
+      ansible.builtin.tempfile:
+        state: directory
+      delegate_to: localhost
+      register: stage
+
+    - name: Download the approved MSI in AAP and verify SHA-256
+      ansible.builtin.get_url:
+        url: "{{ edge_url }}"
+        checksum: "sha256:{{ edge_sha256 }}"
+        dest: "{{ stage.path }}/Edge.msi"
+        mode: "0600"
+        timeout: 180
+      delegate_to: localhost
+
+    - name: Create a temporary folder on Windows
+      ansible.windows.win_tempfile:
+        state: directory
+      register: local_dir
+
+    - name: Copy the installer over the existing Windows connection
+      ansible.windows.win_copy:
+        src: "{{ stage.path }}/Edge.msi"
+        dest: '{{ local_dir.path }}\Edge.msi'
+
+    - name: Verify the local copy and Microsoft signature
+      ansible.windows.win_powershell:
+        parameters:
+          Path: '{{ local_dir.path }}\Edge.msi'
+          Expected: "{{ edge_sha256 }}"
+        script: |
+          param([string]$Path, [string]$Expected)
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+          if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $Expected) { throw 'Hash mismatch' }
+          $sig = Get-AuthenticodeSignature -LiteralPath $Path
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
+              throw 'Expected a valid Microsoft signature.'
+          }
+
+    - name: Install Edge locally without forcing a restart
+      ansible.windows.win_package:
+        path: '{{ local_dir.path }}\Edge.msi'
+        state: present
+      register: install
+
+    - name: Read the version again
+      ansible.windows.win_powershell:
+        script: "{{ edge_probe }}"
+      register: after
+
+    - name: Verify the update and report the result
+      ansible.builtin.assert:
+        that:
+          - after.result == edge_version
+          - not (install.reboot_required | default(false))
+        success_msg: "{{ inventory_hostname }} updated from {{ before.result }} to {{ after.result }}."
+        fail_msg: "Review required. Installed {{ after.result }}. Restart required {{ install.reboot_required | default(false) }}."
+  always:
+    - name: Remove the staging copy from AAP
+      ansible.builtin.file:
+        path: "{{ stage.path }}"
+        state: absent
+      delegate_to: localhost
+      when: stage.path is defined
+
+    - name: Remove the temporary installer from Windows
+      ansible.windows.win_file:
+        path: "{{ local_dir.path }}"
+        state: absent
+      when: local_dir.path is defined
