@@ -1,0 +1,26 @@
+---
+- name: Verify the Windows lab baseline before the Edge walkthrough
+  hosts: deployment_edge_demo
+  gather_facts: false
+  tasks:
+    - name: Verify scope and restore Defender monitoring on the dedicated demo server
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+          $os = Get-CimInstance -ClassName Win32_OperatingSystem
+          if ($os.Caption -notmatch 'Windows Server 2022') { throw 'Expected Windows Server 2022.' }
+          if ((Get-MpPreference).DisableRealtimeMonitoring) {
+              Set-MpPreference -DisableRealtimeMonitoring $false
+              $Ansible.Changed = $true
+          }
+          $Ansible.Result = @{
+              os = $os.Caption
+              monitoring = (Get-MpComputerStatus).RealTimeProtectionEnabled
+          }
+      register: baseline
+      when: tags.deployment == 'edge_demo' and tags.blueprint == 'windows_full'
+
+    - name: Report the pilot baseline
+      ansible.builtin.debug:
+        var: baseline.result
