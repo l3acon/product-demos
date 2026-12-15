@@ -4,20 +4,8 @@
   gather_facts: false
   vars:
     edge_action: Check
-    edge_version: "159.0.4402.55"
-    edge_sha256: "9c8bfc0a2b32eb8843732d334fae4de72fb6801b5e0f8d45461d4a6244a2ab9c"
-    edge_url: https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/9f23c1fb-a743-4cb6-b882-100a949c53ab/MicrosoftEdgeEnterpriseX64.msi
-    edge_probe: |
-      $ErrorActionPreference = 'Stop'
-      $Ansible.Changed = $false
-      $versions = foreach ($base in @([Environment]::GetFolderPath('ProgramFilesX86'), [Environment]::GetFolderPath('ProgramFiles'))) {
-          $exe = Join-Path $base 'Microsoft\Edge\Application\msedge.exe'
-          if (Test-Path -LiteralPath $exe -PathType Leaf) {
-              ([version](Get-Item -LiteralPath $exe).VersionInfo.FileVersion).ToString()
-          }
-      }
-      if (@($versions).Count -gt 1) { throw 'Multiple Edge paths require review.' }
-      $Ansible.Result = if ($versions) { "$versions" } else { 'Absent' }
+  vars_files:
+    - release.yml
   tasks:
     - name: Confirm the action and pilot inventory
       ansible.builtin.assert:

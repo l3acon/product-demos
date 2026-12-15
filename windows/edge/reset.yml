@@ -1,0 +1,59 @@
+---
+- name: Restore the dedicated Windows pilot to its pre-update snapshot
+  hosts: deployment_edge_demo
+  gather_facts: false
+  any_errors_fatal: true
+  vars_files:
+    - release.yml
+  tasks:
+    - name: Require the dedicated pilot and a baseline older than the update
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - instance_id == edge_lab_instance
+          - tags.deployment == 'edge_demo'
+          - tags.blueprint == 'windows_full'
+          - edge_baseline_version is version(edge_version, '<')
+          - edge_snapshot is match('^snap-[a-f0-9]+$')
+          - edge_original_volume is match('^vol-[a-f0-9]+$')
+
+    - name: Read the current version before deciding whether to restore
+      ansible.windows.win_powershell:
+        script: "{{ edge_probe }}"
+      register: current_edge
+
+    - name: Reset only an upgraded pilot
+      when: current_edge.result != edge_baseline_version
+      block:
+        - name: Verify the AWS resources and wait for EC2 to replace the root disk
+          ansible.builtin.command:
+            argv:
+              - "{{ ansible_playbook_python }}"
+              - "{{ playbook_dir }}/reset_disk.py"
+              - "{{ edge_lab_region }}"
+              - "{{ edge_lab_instance }}"
+              - "{{ inventory_hostname }}"
+              - "{{ edge_snapshot }}"
+              - "{{ edge_original_volume }}"
+              - "{{ ansible_host }}"
+          delegate_to: localhost
+          register: disk
+          changed_when: disk.rc == 0
+
+        - name: Wait for Windows to finish booting
+          ansible.builtin.wait_for_connection:
+            delay: 15
+            timeout: 600
+            sleep: 10
+
+    - name: Verify the installed browser after reset
+      ansible.windows.win_powershell:
+        script: "{{ edge_probe }}"
+      register: reset_edge
+      retries: 6
+      delay: 10
+      until: reset_edge.result | default('') == edge_baseline_version
+
+    - name: Report readiness for the presenter
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} has Edge {{ reset_edge.result }}. Update available to {{ edge_version }}. Launch Edge | Check or Update."
