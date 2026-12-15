@@ -35,7 +35,7 @@
               - "{{ inventory_hostname }}"
               - "{{ edge_snapshot }}"
               - "{{ edge_original_volume }}"
-              - "{{ ansible_host }}"
+              - "{{ hostvars[inventory_hostname].ansible_host }}"
           delegate_to: localhost
           register: disk
           changed_when: disk.rc == 0
