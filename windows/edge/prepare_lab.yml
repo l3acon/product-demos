@@ -24,3 +24,20 @@
     - name: Report the pilot baseline
       ansible.builtin.debug:
         var: baseline.result
+
+    - name: Read recent Windows Installer events for Edge
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed = $false
+          Get-Process -Name msiexec,setup,MicrosoftEdgeUpdate -ErrorAction SilentlyContinue |
+            Select-Object ProcessName, StartTime, CPU
+          Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='MsiInstaller';StartTime=(Get-Date).AddHours(-1)} -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'Microsoft Edge' } |
+            Select-Object -First 3 TimeCreated, Id, Message
+          Get-Item 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe' -ErrorAction SilentlyContinue |
+            ForEach-Object { $_.VersionInfo.FileVersion }
+      register: diagnostics
+
+    - name: Show installer progress
+      ansible.builtin.debug:
+        var: diagnostics.output
